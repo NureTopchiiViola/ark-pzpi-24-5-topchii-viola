@@ -19,19 +19,59 @@ int errCount = 0;
 float lastGoodT = 25.0;
 float lastGoodH = 50.0;
 
+class ActiveLowPinBackend {
+public:
+  explicit ActiveLowPinBackend(int pin) : pin_(pin) {}
+
+  void begin() {
+    pinMode(pin_, OUTPUT);
+    digitalWrite(pin_, HIGH); // щоб на старті не клацало
+  }
+
+  void writeLevel(bool active) {
+    digitalWrite(pin_, active ? LOW : HIGH);
+  }
+
+private:
+  int pin_;
+};
+
+class RelayDriver {
+public:
+  explicit RelayDriver(ActiveLowPinBackend& backend) : backend_(backend) {}
+
+  void begin() {
+    backend_.begin();
+  }
+
+  void setState(bool active) {
+    backend_.writeLevel(active);
+  }
+
+private:
+  ActiveLowPinBackend& backend_;
+};
+
+ActiveLowPinBackend heatBackend(3);
+ActiveLowPinBackend mistBackend(4);
+ActiveLowPinBackend lightBackend(5);
+
+RelayDriver heatDriver(heatBackend);
+RelayDriver mistDriver(mistBackend);
+RelayDriver lightDriver(lightBackend);
+
 // читання LM35
 float readTempC() {
   int raw = analogRead(tPin);
   if (raw <= 5 || raw >= 1018) {
-    return -999.0; // Помилка лінії/датчика
+    return -999.0;
   }
   float voltage = raw * (5.0 / 1023.0);
   // умовний перерахунок у градуси з поправкою
-  float temp = (voltage - 0.5) * 100.0 + 0.4;
-  return temp;
+  return (voltage - 0.5) * 100.0 + 0.4;
 }
 
-// Читання вологості
+// читання вологості
 float readHumPct() {
   int raw = analogRead(hPin);
   if (raw <= 5 || raw >= 1018) {
@@ -43,51 +83,63 @@ float readHumPct() {
   return hum;
 }
 
-void setHeat(bool on) {
-  // Реле активне низьким рівнем але тут це не всюди враховано однаково
-  if (on) {
-    digitalWrite(heatRelay, LOW);
-  } else {
-    digitalWrite(heatRelay, HIGH);
+bool isBoostActiveAndConsume(unsigned long now) {
+  if (manualBoost && now > boostUntil) {
+    manualBoost = false;
+    Serial.println("Manual mist boost ended");
+    return false;
   }
+  return manualBoost;
+}
+
+// тягне температуру і рахує збої
+float readTempAndHandleFaults() {
+  float t = readTempC();
+  if (t < -100.0) {
+    errCount++;
+    Serial.print("Sensor read error! Count: ");
+    Serial.println(errCount);
+
+    if (errCount >= 3) {
+      heatDriver.setState(false);
+      mistDriver.setState(false);
+      Serial.println("SAFE MODE: heaters & mister disabled");
+    }
+    return lastGoodT;
+  }
+
+  errCount = 0;
+  lastGoodT = t;
+  return t;
+}
+
+void setHeat(bool on) {
+  heatDriver.setState(on);
 }
 
 void setMist(bool on) {
-  if (on) {
-    digitalWrite(mistRelay, LOW);
-  } else {
-    digitalWrite(mistRelay, HIGH);
-  }
+  mistDriver.setState(on);
 }
 
 void setLight(bool on) {
-  if (on) {
-    digitalWrite(lightRelay, LOW);
-  } else {
-    digitalWrite(lightRelay, HIGH);
-  }
+  lightDriver.setState(on);
 }
 
 void setup() {
   Serial.begin(9600);
   pinMode(tPin, INPUT);
   pinMode(hPin, INPUT);
-  pinMode(heatRelay, OUTPUT);
-  pinMode(mistRelay, OUTPUT);
-  pinMode(lightRelay, OUTPUT);
   pinMode(btnPin, INPUT_PULLUP);
 
-  // Початкове вимкнення реле
-  digitalWrite(heatRelay, HIGH);
-  digitalWrite(mistRelay, HIGH);
-  digitalWrite(lightRelay, HIGH);
+  heatDriver.begin();
+  mistDriver.begin();
+  lightDriver.begin();
 
   Serial.println("Terrarium controller started");
 }
 
 void loop() {
   unsigned long now = millis();
-
 
   if (digitalRead(btnPin) == LOW) {
     delay(40); // простий антидребезг
@@ -98,64 +150,45 @@ void loop() {
     }
   }
 
-  if (manualBoost && now > boostUntil) {
-    manualBoost = false;
-    Serial.println("Manual mist boost ended");
-  }
+  bool boostActive = isBoostActiveAndConsume(now);
 
-  // Опитування датчиків кожні 2000 мс
   if (now - lastRead >= 2000UL) {
     lastRead = now;
 
-    float t = readTempC();
+    float t = readTempAndHandleFaults();
     float h = readHumPct();
 
-    if (t < -100.0 || h < -100.0) {
-      errCount++;
-      Serial.print("Sensor read error! Count: ");
-      Serial.println(errCount);
-
-      // Якщо помилок забагато вимикаємо нагрів і туман для безпеки
-      if (errCount >= 3) {
-        setHeat(false);
-        setMist(false);
-        Serial.println("SAFE MODE: heaters & mister disabled");
-      }
-      t = lastGoodT;
+    if (h < -100.0) {
       h = lastGoodH;
     } else {
-      errCount = 0;
-      lastGoodT = t;
       lastGoodH = h;
     }
 
-    // вмикаємо з 8:00 до 20:00 через хвилини від старту 
     unsigned long mins = now / 60000UL;
     unsigned long dayMin = mins % 1440UL;
-    if (dayMin >= 480UL && dayMin < 1200UL) {
-      setLight(true);
-    } else {
-      setLight(false);
-    }
+    bool lightOn = (dayMin >= 480UL && dayMin < 1200UL);
+    setLight(lightOn);
 
     // керування нагрівом з гістерезисом 1.0 градус
-    if (t < targetTemp - 0.5) {
-      setHeat(true);
-    } else if (t > targetTemp + 0.5) {
-      setHeat(false);
+    if (errCount < 3) {
+      if (t < targetTemp - 0.5) {
+        setHeat(true);
+      } else if (t > targetTemp + 0.5) {
+        setHeat(false);
+      }
     }
 
-    // зволоження: ручний буст або сухе повітря + пауза між циклами 30 сек
-    if (manualBoost) {
+    // зволоження. ручний буст або сухе повітря + пауза між циклами 30 сек
+    if (boostActive) {
       setMist(true);
-    } else if (h < targetHum - 4.0 && (now - lastMist >= 30000UL || lastMist == 0)) {
+    } else if (errCount < 3 && h < targetHum - 4.0 && (now - lastMist >= 30000UL || lastMist == 0)) {
       setMist(true);
       lastMist = now;
     } else if (h >= targetHum + 2.0 || (now - lastMist >= 5000UL && lastMist > 0)) {
       setMist(false);
     }
 
-    // Вивід статусу в монітор порту
+    // вивід статусу
     Serial.print("T=");
     Serial.print(t, 1);
     Serial.print("C (target ");
@@ -163,7 +196,7 @@ void loop() {
     Serial.print(") | H=");
     Serial.print(h, 1);
     Serial.print("% | Light=");
-    Serial.print((dayMin >= 480UL && dayMin < 1200UL) ? "ON" : "OFF");
+    Serial.print(lightOn ? "ON" : "OFF");
     Serial.print(" | Err=");
     Serial.println(errCount);
   }
