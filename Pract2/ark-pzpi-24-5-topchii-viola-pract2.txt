@@ -1,0 +1,1093 @@
+﻿Міністерство освіти і науки України
+Харківський національний університет радіоелектроніки 
+Кафедра програмної інженерії
+Звіт з практичного заняття №2
+з дисципліни: “Аналіз і рефакторинг коду”
+ 
+ 
+ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 
+ 
+Виконала:
+	Перевірив:
+	здобувач освіти першого рівня бакалаврату ПЗПІ-24-5
+Віола Топчій
+	ст. викладач Сокорчук І.П.
+
+
+	 
+ 
+ 
+
+
+ 
+ 
+Харків 2026
+1 ІСТОРІЯ ЗМІН
+
+
+№
+	Дата
+	Версія звіту
+	Опис змін та виправлень
+	1
+	17.12.2026
+	0.1
+	Створено розділ «Завдання»
+	2
+	18.12.2026
+	0.2
+	Розроблено розділ «Опис виконаної роботи»
+	3
+	18.12.2026
+	1.0
+	Додано опис виконаної роботи, висновки, список використаних джерел
+	4
+	19.12.2026
+	1.1
+	Додано додатки А-В
+	
+
+2 ЗАВДАННЯ
+
+
+Метою практичного заняття є засвоєння основних методів рефакторингу коду з книги Мартіна Фаулера «Refactoring: Improving the Design of Existing Code» [1] на основі реальних прикладів власних програмних проєктів мовою програмування C++, а також набуття практичних навичок ідентифікації проблем у коді та покращення його структури без зміни зовнішньої поведінки.
+Для виконання завдання необхідно:
+1. Обрати три методи рефакторингу з книги Мартіна Фаулера та узгодити їх із викладачем:
+* Replace Magic Number with Symbolic Constant (Заміна «магічного» числа символьною константою);
+* Replace Delegation with Inheritance (Заміна делегування успадкуванням);
+* Separate Query from Modifier (Відокремлення запиту від модифікатора).
+2. Підготувати приклади коду до і після застосування кожного методу рефакторингу з детальним описом проблеми, обґрунтуванням оптимальності методу та переліком отриманих переваг.
+3. Оформити презентацію (10-15 слайдів українською мовою у форматі PDF з нумерацією праворуч унизу на всіх слайдах, окрім титульного).
+4. Записати відеодоповідь тривалістю 7–9 хв українською мовою, завантажити її на YouTube з облікового запису в домені @nure.ua (відкрити доступ за посиланням) та підготувати хронологічний опис відео (6–10 пунктів).
+5. Підготувати звіт українською мовою відповідно до ДСТУ 3008:2015 [2], оформлення бібліографічних посилань — за ДСТУ 8302:2015 [3], та завантажити результати:
+* експортований звіт у форматі PDF — на платформу dl.nure.ua;
+* текстову версію звіту у форматі TXT (кодування UTF-8) та файли програмного коду — у власний репозиторій на GitHub.
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+3.1 Характеристика програмного проєкту, правил оформлення та інструментів
+Об’єктом рефакторингу є програма керування мікрокліматом тераріуму мовою C++ (платформа Arduino) [4]. Програма кожні дві секунди зчитує дані з датчиків температури й вологості, формує розклад освітлення, керує реле обігріву та зволоження з гістерезисом, підтримує ручний запуск зволоження кнопкою та переводить виконавчі механізми у безпечний стан при серії збоїв датчика температури.
+У процесі роботи дотримано правил оформлення коду. Використано єдиний стиль іменування: UPPER_SNAKE_CASE для символьних констант, PascalCase для класів, camelCase для функцій і локальних змінних, суфікс _ для закритих полів класів. Використано constexpr замість макросів #define для збереження суворої типізації та коректної області видимості в C++ [5]; Дотримано принципу незмінності зовнішньої поведінки: усі пороги, затримки, формули, рядки виведення в Serial та послідовність керування реле збережені без змін.
+Для аналізу та автоматизованого рефакторингу коду C++ доцільно застосовувати інструменти IDE та статичні аналізатори: CLion / Visual Studio / VS Code (перейменування, винесення констант, навігація по викликах), clang-tidy (зокрема перевірки групи cppcoreguidelines-avoid-magic-numbers та readability-magic-numbers), а також clang-format для автоматичного форматування.
+3.2 Метод 1. Заміна магічного числа символьною константою (Replace Magic Number with Symbolic Constant)
+3.2.1 Опис проблеми
+У початковому коді контролера використано велику кількість числових літералів без явного пояснення їхнього фізичного чи предметного змісту:
+* помилки та діагностика АЦП: 5, 1018, 1023.0, 5.0, -999.0, -100.0, 3;
+* калібрування датчиків: 0.5, 100.0, 0.4, 2.5, 0, 100;
+* параметри регулювання: 28.5, 65.0, 0.5, 4.0, 2.0;
+* часові інтервали та розклад: 40, 15000UL, 2000UL, 60000UL, 1440UL, 480UL, 1200UL, 30000UL, 5000UL, 10;
+* апаратна конфігурація: номери пінів 3, 4, 5 продубльовано в конструкторах ActiveLowPinBackend, попри оголошення змінних heatRelay, mistRelay, lightRelay, які фактично залишились невикористаними.
+Збереження такої версії призводить до таких ризиків:
+* зниження читабельності – число 480UL або 1200UL без підказки не сприймається як 08:00 та 20:00, а 0.5 у readTempC() і 0.5 у гістерезисі мають зовсім різний сенс;
+* ускладнена підтримка та небезпека часткових змін: поріг -100.0 використовується у трьох різних місцях, а кількість помилок 3 — у двох; зміна лише одного входження породить неузгоджену логіку;
+* ризик апаратних помилок: дублювання номерів пінів (3, 4, 5) може призвести до вмикання не того реле при зміні розводки плати.
+Заміна літералів на типізовані константи constexpr [5] усуває неоднозначність і дублювання конфігураційних значень, не створює жодних накладних витрат у пам’яті мікроконтролера [5] та дозволяє безпечно керувати параметрами системи в одному місці. Натомість «очевидні» службові літерали ініціалізації та обнулення (errCount = 0, lastMist == 0, lastRead = 0) свідомо залишено без винесення в константи, щоб не створювати антипатерн надмірної деталізації.
+3.2.2 Рефакторинг коду за методом
+Код до рефакторингу
+// Фрагмент 1: апаратні піни та об'єкти драйверів
+int heatRelay = 3; // оголошено, але не використано
+int mistRelay = 4;
+int lightRelay = 5;
+
+
+ActiveLowPinBackend heatBackend(3);
+ActiveLowPinBackend mistBackend(4);
+ActiveLowPinBackend lightBackend(5);
+
+
+// Фрагмент 2: перетворення показників АЦП
+float readTempC() {
+  int raw = analogRead(tPin);
+  if (raw <= 5 || raw >= 1018) {
+    return -999.0;
+  }
+  float voltage = raw * (5.0 / 1023.0);
+  return (voltage - 0.5) * 100.0 + 0.4;
+}
+
+
+// Фрагмент 3: розклад світла, гістерезис і зволоження в loop()
+unsigned long mins = now / 60000UL;
+unsigned long dayMin = mins % 1440UL;
+bool lightOn = (dayMin >= 480UL && dayMin < 1200UL);
+setLight(lightOn);
+
+
+if (errCount < 3) {
+  if (t < targetTemp - 0.5) {
+    setHeat(true);
+  } else if (t > targetTemp + 0.5) {
+    setHeat(false);
+  }
+}
+
+
+if (boostActive) {
+  setMist(true);
+} else if (errCount < 3 && h < targetHum - 4.0 && (now - lastMist >= 30000UL || lastMist == 0)) {
+  setMist(true);
+  lastMist = now;
+} else if (h >= targetHum + 2.0 || (now - lastMist >= 5000UL && lastMist > 0)) {
+  setMist(false);
+}
+
+
+1. Для кожного літералу зі змістовним навантаженням підібрано самодокументовану назву з одиницею вимірювання у суфіксі (_MS, _C, _PCT, _V) [6].
+2. Усі значення згруповано у шість тематичних блоків на початку файла з використанням constexpr: піни підключення, параметри порту й АЦП, калібрування датчиків, цільові параметри мікроклімату, безпека й таймінги, розклад освітлення (усього 39 констант).
+3. Усі входження магічних чисел замінено на відповідні константи; невикористані змінні heatRelay, mistRelay, lightRelay замінено константами PIN_HEAT_RELAY, PIN_MIST_RELAY, PIN_LIGHT_RELAY, які реально передаються у конструктори.
+Код після рефакторингу
+
+
+// Піни підключення
+constexpr int PIN_TEMP_SENSOR = A0;
+constexpr int PIN_HUM_SENSOR = A1;
+constexpr int PIN_HEAT_RELAY = 3;
+constexpr int PIN_MIST_RELAY = 4;
+constexpr int PIN_LIGHT_RELAY = 5;
+constexpr int PIN_BOOST_BUTTON = 2;
+
+
+// АЦП та послідовний порт
+constexpr int ADC_FAULT_LOW_THRESHOLD = 5;
+constexpr int ADC_FAULT_HIGH_THRESHOLD = 1018;
+constexpr float ADC_MAX_VALUE = 1023.0f;
+constexpr float ADC_REF_VOLTAGE = 5.0f;
+
+
+// Калібрування та пороги помилок
+constexpr float SENSOR_ERROR_CODE = -999.0f;
+constexpr float SENSOR_ERROR_THRESHOLD = -100.0f;
+constexpr float TEMP_ZERO_OFFSET_V = 0.5f;
+constexpr float TEMP_VOLT_TO_CELSIUS = 100.0f;
+constexpr float TEMP_CALIBRATION_OFFSET_C = 0.4f;
+
+
+// Параметри керування та безпека
+constexpr float TEMP_HYSTERESIS_HALF_C = 0.5f;
+constexpr float HUM_MIST_ON_DELTA_PCT = 4.0f;
+constexpr float HUM_MIST_OFF_DELTA_PCT = 2.0f;
+constexpr int MAX_SENSOR_ERRORS = 3;
+
+
+// Таймінги та розклад освітлення
+constexpr unsigned long MS_PER_MINUTE = 60000UL;
+constexpr unsigned long MINUTES_PER_DAY = 1440UL;
+constexpr unsigned long LIGHT_ON_MINUTE = 480UL;   // 08:00
+constexpr unsigned long LIGHT_OFF_MINUTE = 1200UL; // 20:00
+constexpr unsigned long MIST_COOLDOWN_MS = 30000UL;
+constexpr unsigned long MIST_MAX_PULSE_MS = 5000UL;
+
+
+float readTempC() {
+  int raw = analogRead(PIN_TEMP_SENSOR);
+  if (raw <= ADC_FAULT_LOW_THRESHOLD || raw >= ADC_FAULT_HIGH_THRESHOLD) {
+    return SENSOR_ERROR_CODE;
+  }
+  float voltage = raw * (ADC_REF_VOLTAGE / ADC_MAX_VALUE);
+  return (voltage - TEMP_ZERO_OFFSET_V) * TEMP_VOLT_TO_CELSIUS + TEMP_CALIBRATION_OFFSET_C;
+}
+
+
+// У loop():
+unsigned long mins = now / MS_PER_MINUTE;
+unsigned long dayMin = mins % MINUTES_PER_DAY;
+bool lightOn = (dayMin >= LIGHT_ON_MINUTE && dayMin < LIGHT_OFF_MINUTE);
+setLight(lightOn);
+
+
+if (errCount < MAX_SENSOR_ERRORS) {
+  if (t < targetTemp - TEMP_HYSTERESIS_HALF_C) {
+    setHeat(true);
+  } else if (t > targetTemp + TEMP_HYSTERESIS_HALF_C) {
+    setHeat(false);
+  }
+}
+
+
+if (boostActive) {
+  setMist(true);
+} else if (errCount < MAX_SENSOR_ERRORS &&
+           h < targetHum - HUM_MIST_ON_DELTA_PCT &&
+           (now - lastMist >= MIST_COOLDOWN_MS || lastMist == 0)) {
+  setMist(true);
+  lastMist = now;
+} else if (h >= targetHum + HUM_MIST_OFF_DELTA_PCT ||
+           (now - lastMist >= MIST_MAX_PULSE_MS && lastMist > 0)) {
+  setMist(false);
+}
+Можемо помітити наступні переваги:
+* код самодокументується: формули та умови читаються як предметні правила без необхідності розшифровувати числа;
+* єдине джерело правди для налаштувань, таймінгів, розкладу і пінів усуває ризик розсинхронізації при внесенні змін;
+* використання constexpr гарантує типобезпеку й відсутність зайвого використання оперативної пам’яті мікроконтролера;
+* усунуто розходження між оголошеними пінами й тими, що фактично передавалися у драйвери реле.
+3.3 Метод 2. Заміна делегування успадкуванням (Replace Delegation with Inheritance)
+3.3.1 Опис проблеми
+Клас RelayDriver містить поле-посилання ActiveLowPinBackend& backend_ і виключно переадресовує виклики своїх публічних методів (begin(), setState()) до backend_, не додаючи жодної бізнес-логіки, кешування, валідації або логіки перемикання між різними реалізаціями.
+У початковій версії це спричиняє такі проблеми:
+* надлишковий шаблонний код (boilerplate): RelayDriver дублює метод begin() лише для передачі виклику далі;
+* ускладнене створення та управління часом життя об’єктів: для кожного каналу доводиться створювати по два пов’язаних глобальних об’єкти (heatBackend і heatDriver), а зберігання неволодіючого посилання ActiveLowPinBackend& створює потенційний ризик висячих посилань, якщо драйвер колись створюватиметься локально;
+* штучне ускладнення архітектури (over-engineering): при додаванні кожного нового методу в ActiveLowPinBackend довелося б дублювати методи-проксі у RelayDriver.
+Чому метод оптимальний (і межі застосовності): за критерієм Фаулера [1] метод Replace Delegation with Inheritance є оптимальним, коли клас-клієнт використовує весь інтерфейс делегата, не потребує заміни делегата під час виконання і не приховує від користувача жодної критичної частини API. У цьому проєкті використовуються фіксовані апаратні реле з активним низьким рівнем, тому пряме успадкування прибирає зайву непрямість і вдвічі скорочує кількість глобальних об’єктів. Водночас як альтернативу слід розглянути збереження делегування (зворотний рефакторинг Replace Inheritance with Delegation) із впровадженням абстрактного інтерфейсу IPinBackend у разі майбутнього розширення системи активними HIGH-реле або підключення mock-реалізацій для модульного тестування.
+3.3.2 Рефакторинг коду за методом
+Код до рефакторингу
+
+
+class ActiveLowPinBackend {
+public:
+  explicit ActiveLowPinBackend(int pin) : pin_(pin) {}
+
+
+  void begin() {
+    pinMode(pin_, OUTPUT);
+    digitalWrite(pin_, HIGH); // щоб на старті не клацало
+  }
+
+
+  void writeLevel(bool active) {
+    digitalWrite(pin_, active ? LOW : HIGH);
+  }
+
+
+private:
+  int pin_;
+};
+
+
+class RelayDriver {
+public:
+  explicit RelayDriver(ActiveLowPinBackend& backend) : backend_(backend) {}
+
+
+  void begin() {
+    backend_.begin();
+  }
+
+
+  void setState(bool active) {
+    backend_.writeLevel(active);
+  }
+
+
+private:
+  ActiveLowPinBackend& backend_;
+};
+
+
+ActiveLowPinBackend heatBackend(3);
+ActiveLowPinBackend mistBackend(4);
+ActiveLowPinBackend lightBackend(5);
+
+
+RelayDriver heatDriver(heatBackend);
+RelayDriver mistDriver(mistBackend);
+RelayDriver lightDriver(lightBackend);
+
+
+Пояснення обраного методу та кроків перетворення
+1. RelayDriver перетворено на відкритого спадкоємця ActiveLowPinBackend (class RelayDriver : public ActiveLowPinBackend).
+2. Видалено поле ActiveLowPinBackend& backend_ та конструктор із посиланням; замість нього додано explicit RelayDriver(int pin) : ActiveLowPinBackend(pin) {}.
+3. Видалено проміжний метод-обгортку begin() — тепер він напряму успадковується від ActiveLowPinBackend.
+4. У методі setState(bool active) звернення backend_.writeLevel(active) замінено на прямий виклик успадкованого методу writeLevel(active).
+5. Видалено окремі глобальні екземпляри heatBackend, mistBackend, lightBackend; натомість heatDriver, mistDriver, lightDriver конструюються безпосередньо з константами пінів. Поле pin_ залишається private, щоб зберегти інкапсуляцію базового класу, а віртуальний деструктор не додається, щоб уникати зайвої таблиці віртуальних методів на контролері без поліморфного видалення [5].
+Код після рефакторингу
+
+
+class ActiveLowPinBackend {
+public:
+  explicit ActiveLowPinBackend(int pin) : pin_(pin) {}
+
+
+  void begin() {
+    pinMode(pin_, OUTPUT);
+    digitalWrite(pin_, HIGH); // щоб на старті не клацало
+  }
+
+
+  void writeLevel(bool active) {
+    digitalWrite(pin_, active ? LOW : HIGH);
+  }
+
+
+private:
+  int pin_;
+};
+
+
+class RelayDriver : public ActiveLowPinBackend {
+public:
+  explicit RelayDriver(int pin) : ActiveLowPinBackend(pin) {}
+
+
+  void setState(bool active) {
+    writeLevel(active);
+  }
+};
+
+
+RelayDriver heatDriver(PIN_HEAT_RELAY);
+RelayDriver mistDriver(PIN_MIST_RELAY);
+RelayDriver lightDriver(PIN_LIGHT_RELAY);
+
+
+Переваги отриманого коду
+* усунуто шаблонні методи-проксі та зайве посилання backend_;
+* вдвічі зменшено кількість глобальних об’єктів і спрощено ініціалізацію драйверів реле;
+* ліквідовано ризик помилок із часом життя посилань (dangling references);
+* усі виклики у клієнтському коді (heatDriver.begin(), heatDriver.setState(...)) залишилися повністю сумісними без жодних правок;
+3.4 Метод 3. Відокремлення запиту від модифікатора (Separate Query from Modifier)
+3.4.1 Опис проблеми
+У програмі виявлено дві функції, які порушують принцип розділення команд і запитів (Command-Query Separation, CQS) [6] — повертають значення і водночас непомітно змінюють глобальний стан та виконують побічні ефекти введення-виведення:
+1. isBoostActiveAndConsume(unsigned long now): назва починається з is..., що вводить читача в оману (очікується чиста перевірка стану), проте функція скидає прапорець manualBoost = false і виводить повідомлення в Serial.
+2. readTempAndHandleFaults(): повертає поточну (або останню достовірну) температуру, але паралельно модифікує errCount, оновлює lastGoodT, друкує повідомлення про помилку та в аварійному режимі вимикає реле обігріву й зволоження.
+Збереження такої логіки призводить до:
+* непередбачуваних побічних ефектів: повторний виклик функції для перевірки стану чи логування здатен повторно змінити errCount, скинути стан бусту або засипати Serial дублікатами повідомлень;
+* неможливості безпечного тестування і перевикористання: перевірка умови в if приховано керує апаратними реле;
+* погіршення читабельності: сама назва змушує шукати сполучник And та тримати в голові кілька різнорідних відповідальностей однієї функції.
+Розділення на функцію-модифікатор (void) і чистий запит без побічних ефектів робить потік даних і момент зміни стану явними [1], а також дозволяє викликати запит скільки завгодно разів без ризику змінити стан контролера.
+3.4.2 Рефакторинг коду за методом
+Приклад А: isBoostActiveAndConsume()
+Код до рефакторингу
+
+
+bool isBoostActiveAndConsume(unsigned long now) {
+  if (manualBoost && now > boostUntil) {
+    manualBoost = false;
+    Serial.println("Manual mist boost ended");
+    return false;
+  }
+  return manualBoost;
+}
+
+
+// У loop():
+bool boostActive = isBoostActiveAndConsume(now);
+
+
+Функцію розділено на модифікатор updateManualBoost(now), який виключно завершує прострочений режим і логує подію, та чистий запит isManualBoostActive(now), який повертає логічний результат без зміни стану. Перевірка manualBoost && now <= boostUntil гарантує, що запит дасть правильну відповідь навіть якщо його колись викличуть до модифікатора.
+Код після рефакторингу
+void updateManualBoost(unsigned long now) {
+  if (manualBoost && now > boostUntil) {
+    manualBoost = false;
+    Serial.println("Manual mist boost ended");
+  }
+}
+
+
+bool isManualBoostActive(unsigned long now) {
+  return manualBoost && now <= boostUntil;
+}
+bool boostActive = isManualBoostActive(now);
+
+
+Приклад Б: readTempAndHandleFaults()
+Код до рефакторингу
+
+
+float readTempAndHandleFaults() {
+  float t = readTempC();
+  if (t < -100.0) {
+    errCount++;
+    Serial.print("Sensor read error! Count: ");
+    Serial.println(errCount);
+
+
+    if (errCount >= 3) {
+      heatDriver.setState(false);
+      mistDriver.setState(false);
+      Serial.println("SAFE MODE: heaters & mister disabled");
+    }
+    return lastGoodT;
+  }
+
+
+  errCount = 0;
+  lastGoodT = t;
+  return t;
+}
+
+
+// У loop():
+float t = readTempAndHandleFaults();
+
+
+Застосування методу: оскільки виклик analogRead() всередині readTempC() виконує фізичне вимірювання і не може дублюватися без ризику отримати два різних значення, зчитування виконується один раз у локальну змінну rawTemp. Далі updateTempState(rawTemp) відповідає лише за зміну лічильника помилок, оновлення lastGoodT та аварійне вимкнення реле, а getEffectiveTemp() повертає актуальне достовірне значення без побічних ефектів [6].
+Код після рефакторингу
+void updateTempState(float rawTemp) {
+  if (rawTemp < SENSOR_ERROR_THRESHOLD) {
+    errCount++;
+    Serial.print("Sensor read error! Count: ");
+    Serial.println(errCount);
+
+
+    if (errCount >= MAX_SENSOR_ERRORS) {
+      heatDriver.setState(false);
+      mistDriver.setState(false);
+      Serial.println("SAFE MODE: heaters & mister disabled");
+    }
+   return;
+  }
+
+
+  errCount = 0;
+  lastGoodT = rawTemp;
+}
+
+
+float getEffectiveTemp() {
+  return lastGoodT;
+}
+
+
+// У loop():
+float rawTemp = readTempC();
+updateTempState(rawTemp);
+float t = getEffectiveTemp();
+
+
+Переваги отриманого коду
+* кожна функція виконує рівно одну роль: або змінює стан системи (повертає void), або надає значення без побічних ефектів;
+* у loop() чітко видно порядок операцій: спочатку оновлення станів (updateManualBoost, updateTempState), потім отримання значень (isManualBoostActive, getEffectiveTemp);
+* запити стали ідемпотентними: повторне звернення до getEffectiveTemp() або isManualBoostActive(now) у майбутніх модулях (наприклад, для дисплея чи телеметрії) не викривить errCount і не продублює записи в Serial;
+* збережено точне однократне фізичне зчитування з АЦП за цикл.
+3.5 Вплив рефакторингу на архітектуру та засоби автоматизації
+Після комплексного застосування всіх трьох методів структура програми стала прозорішою без ускладнення ієрархії та без зміни зовнішньої поведінки:
+
+
+Показник
+	До рефакторингу
+	Після рефакторингу
+	Конфігураційні параметри та піни
+	Розкидані літерали; 3 невикористані змінні пінів
+	39 згрупованих constexpr-констант у 6 секціях
+	Глобальні об’єкти керування реле
+	6 об’єктів (3 ActiveLowPinBackend + 3 RelayDriver)
+	3 об’єкти RelayDriver (пряме успадкування)
+	Чистота функцій запиту
+	2 змішані функції (запит + побічні ефекти)
+	Чітке розділення на 2 модифікатори та 2 чисті запити
+	Зайві обчислювальні накладні витрати
+	Додаткові посилання-посередники
+	Відсутні (constexpr обчислюється на етапі компіляції, vtable не потрібна)
+	
+
+Для перевірки еквівалентності поведінки після рефакторингу варто використовувати модульні тести (наприклад, через PlatformIO + Unity/GoogleTest із підміною analogRead, digitalWrite та millis()). Подальший розвиток програми (за межами цієї роботи) логічно вести через Extract Method [1] для виносу логіки обігріву, зволоження й освітлення з loop(), а також через Replace Magic Literal / усунення блокувального delay(40) на користь неблокувального антидребезгу. 
+
+
+
+
+4 ВИСНОВКИ
+
+
+У ході виконання практичної роботи було досліджено та застосовано три методи рефакторингу з книги Мартіна Фаулера «Refactoring: Improving the Design of Existing Code» [1] до реального програмного коду контролера мікроклімату тераріуму мовою C++:
+– Було розглянуто типові проблеми якості вбудованого коду: наявність «магічних» чисел і дублювання пінів, надмірне делегування без додаткової логіки, а також змішування операцій запиту та модифікації стану. 
+– Застосування методу Replace Magic Number with Symbolic Constant дозволило структурувати налаштування, пороги, калібрування та таймінги за допомогою типізованих constexpr-констант без витрат оперативної пам’яті та ліквідувати невикористані змінні пінів. 
+– Застосування методу Replace Delegation with Inheritance усунуло шаблонні методи-обгортки та скоротило кількість глобальних об’єктів керування реле вдвічі, водночас зафіксовано чітку межу застосовності методу та альтернативу повернення до делегування у разі появи різних типів реле. – Застосування методу Separate Query from Modifier на двох функціях (isBoostActiveAndConsume і readTempAndHandleFaults) зробило побічні ефекти явними, а функції читання стану — безпечними для повторних викликів без подвійного опитування АЦП. 
+– Отримано практичні навички покращення читабельності, підтримуваності та передбачуваності C++-коду без зміни його зовнішньої поведінки.
+
+
+
+
+
+
+5 ВИКОРИСТАНІ ДЖЕРЕЛА
+1. Fowler M. Refactoring: Improving the Design of Existing Code. Reading, MA: Addison-Wesley, 1999.
+2. ДСТУ 3008:2015. Інформація та документація. Звіти у сфері науки і техніки. Структура та правила оформлювання. Чинний від 2017-07-01. Київ : ДП «УкрНДНЦ», 2016.
+3. ДСТУ 8302:2015. Інформація та документація. Бібліографічне посилання. Загальні положення та правила складання. Чинний від 2016-07-01. Київ: ДП «УкрНДНЦ», 2016.
+4. Arduino Documentation. URL: https://www.arduino.cc/ (дата звернення: 18.12.2026).
+5. Stroustrup B. The C++ Programming Language. 4th ed. Upper Saddle River, NJ: Addison-Wesley, 2013.
+6. Martin R. C. Clean Code: A Handbook of Agile Software Craftsmanship. Upper Saddle River, NJ: Prentice Hall, 2008.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ДОДАТОК А
+Відеозапис доповіді: https://youtu.be/5RXrODRNrRg
+Хронологічний опис відеозапису:
+
+
+00:00 — Вступ, тема роботи та мета рефакторингу 
+00:26 — Характеристика проєкту та інваріанти поведінки 
+01:05 — Огляд трьох методів М. Фаулера та стилю іменування 
+01:33 — Метод 1: Replace Magic Number with Symbolic Constant 
+02:39 — Метод 2: Replace Delegation with Inheritance 
+03:36 — Метод 3: Separate Query from Modifier 
+04:40 — Процес рефакторингу, порівняння до/після та інструменти 
+05:57 — Висновки, подальші кроки та список джерел 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ДОДАТОК Б
+  
+
+Рисунок Б.1 — Титульний слайд презентації «Методи рефакторингу коду програмного забезпечення»
+
+
+  
+
+Рисунок Б.2 — Поняття рефакторингу та архітектура контролера мікроклімату тераріуму
+  
+
+Рисунок Б.3 — Огляд трьох методів рефакторингу за книгою Мартіна Фаулера
+
+
+  
+
+Рисунок Б.4 — Метод 1 (Replace Magic Number with Symbolic Constant): заміна магічних чисел константами та ризики початкового коду
+
+
+  
+
+Рисунок Б.5 — Метод 1: порівняння коду до та після впровадження constexpr-констант
+
+
+  
+
+Рисунок Б.6 — Метод 2 (Replace Delegation with Inheritance): схема заміни делегування відкритим успадкуванням
+
+
+  
+
+Рисунок Б.7 — Метод 2: порівняння коду класу RelayDriver до та після переходу на успадкування
+
+
+  
+
+Рисунок Б.8 — Метод 3 (Separate Query from Modifier): розділення запиту та модифікатора на прикладі стану бусту
+
+
+  
+
+Рисунок Б.9 — Метод 3 (Separate Query from Modifier): розділення читання температури та обробки помилок
+
+
+  
+
+Рисунок Б.10 — Покрокова методологія процесу рефакторингу коду
+
+
+  
+
+Рисунок Б.11 — Порівняльна таблиця показників архітектури до та після рефакторингу
+
+
+  
+
+Рисунок Б.12 — Інструменти автоматизованого аналізу, форматування та тестування коду
+
+
+  
+
+Рисунок Б.13 — Висновки та практичні правила застосування рефакторингу
+
+
+  
+
+Рисунок Б.14 — Список використаних джерел та стандартів
+
+
+
+
+
+
+ДОДАТОК В
+
+
+В.1 Код до рефакторингу
+GitHub репозиторій: https://github.com/NureTopchiiViola/ark-pzpi-24-5-topchii-viola/blob/main/Pract2/terrarium_before.ino
+
+
+  1 | #include <Arduino.h>
+  2 | 
+  3 | // піни
+  4 | int tPin = A0;
+  5 | int hPin = A1;
+  6 | int heatRelay = 3;
+  7 | int mistRelay = 4;
+  8 | int lightRelay = 5;
+  9 | int btnPin = 2;
+ 10 | 
+ 11 | // налаштування
+ 12 | float targetTemp = 28.5;
+ 13 | float targetHum = 65.0;
+ 14 | unsigned long lastRead = 0;
+ 15 | unsigned long lastMist = 0;
+ 16 | bool manualBoost = false;
+ 17 | unsigned long boostUntil = 0;
+ 18 | int errCount = 0;
+ 19 | float lastGoodT = 25.0;
+ 20 | float lastGoodH = 50.0;
+ 21 | 
+ 22 | class ActiveLowPinBackend {
+ 23 | public:
+ 24 |   explicit ActiveLowPinBackend(int pin) : pin_(pin) {}
+ 25 | 
+ 26 |   void begin() {
+ 27 |     pinMode(pin_, OUTPUT);
+ 28 |     digitalWrite(pin_, HIGH); // щоб на старті не клацало
+ 29 |   }
+ 30 | 
+ 31 |   void writeLevel(bool active) {
+ 32 |     digitalWrite(pin_, active ? LOW : HIGH);
+ 33 |   }
+ 34 | 
+ 35 | private:
+ 36 |   int pin_;
+ 37 | };
+ 38 | 
+ 39 | class RelayDriver {
+ 40 | public:
+ 41 |   explicit RelayDriver(ActiveLowPinBackend& backend) : backend_(backend) {}
+ 42 | 
+ 43 |   void begin() {
+ 44 |     backend_.begin();
+ 45 |   }
+ 46 | 
+ 47 |   void setState(bool active) {
+ 48 |     backend_.writeLevel(active);
+ 49 |   }
+ 50 | 
+ 51 | private:
+ 52 |   ActiveLowPinBackend& backend_;
+ 53 | };
+ 54 | 
+ 55 | ActiveLowPinBackend heatBackend(3);
+ 56 | ActiveLowPinBackend mistBackend(4);
+ 57 | ActiveLowPinBackend lightBackend(5);
+ 58 | 
+ 59 | RelayDriver heatDriver(heatBackend);
+ 60 | RelayDriver mistDriver(mistBackend);
+ 61 | RelayDriver lightDriver(lightBackend);
+ 62 | 
+ 63 | // читання LM35
+ 64 | float readTempC() {
+ 65 |   int raw = analogRead(tPin);
+ 66 |   if (raw <= 5 || raw >= 1018) {
+ 67 |     return -999.0;
+ 68 |   }
+ 69 |   float voltage = raw * (5.0 / 1023.0);
+ 70 |   // умовний перерахунок у градуси з поправкою
+ 71 |   return (voltage - 0.5) * 100.0 + 0.4;
+ 72 | }
+ 73 | 
+ 74 | // читання вологості
+ 75 | float readHumPct() {
+ 76 |   int raw = analogRead(hPin);
+ 77 |   if (raw <= 5 || raw >= 1018) {
+ 78 |     return -999.0;
+ 79 |   }
+ 80 |   float hum = (raw / 1023.0) * 100.0 - 2.5;
+ 81 |   if (hum < 0) hum = 0;
+ 82 |   if (hum > 100) hum = 100;
+ 83 |   return hum;
+ 84 | }
+ 85 | 
+ 86 | bool isBoostActiveAndConsume(unsigned long now) {
+ 87 |   if (manualBoost && now > boostUntil) {
+ 88 |     manualBoost = false;
+ 89 |     Serial.println("Manual mist boost ended");
+ 90 |     return false;
+ 91 |   }
+ 92 |   return manualBoost;
+ 93 | }
+ 94 | 
+ 95 | // тягне температуру і рахує збої
+ 96 | float readTempAndHandleFaults() {
+ 97 |   float t = readTempC();
+ 98 |   if (t < -100.0) {
+ 99 |     errCount++;
+100 |     Serial.print("Sensor read error! Count: ");
+101 |     Serial.println(errCount);
+102 | 
+103 |     if (errCount >= 3) {
+104 |       heatDriver.setState(false);
+105 |       mistDriver.setState(false);
+106 |       Serial.println("SAFE MODE: heaters & mister disabled");
+107 |     }
+108 |     return lastGoodT;
+109 |   }
+110 | 
+111 |   errCount = 0;
+112 |   lastGoodT = t;
+113 |   return t;
+114 | }
+115 | 
+116 | void setHeat(bool on) {
+117 |   heatDriver.setState(on);
+118 | }
+119 | 
+120 | void setMist(bool on) {
+121 |   mistDriver.setState(on);
+122 | }
+123 | 
+124 | void setLight(bool on) {
+125 |   lightDriver.setState(on);
+126 | }
+127 | 
+128 | void setup() {
+129 |   Serial.begin(9600);
+130 |   pinMode(tPin, INPUT);
+131 |   pinMode(hPin, INPUT);
+132 |   pinMode(btnPin, INPUT_PULLUP);
+133 | 
+134 |   heatDriver.begin();
+135 |   mistDriver.begin();
+136 |   lightDriver.begin();
+137 | 
+138 |   Serial.println("Terrarium controller started");
+139 | }
+140 | 
+141 | void loop() {
+142 |   unsigned long now = millis();
+143 | 
+144 |   if (digitalRead(btnPin) == LOW) {
+145 |     delay(40); // простий антидребезг
+146 |     if (digitalRead(btnPin) == LOW) {
+147 |       manualBoost = true;
+148 |       boostUntil = now + 15000UL;
+149 |       Serial.println("Manual mist boost activated");
+150 |     }
+151 |   }
+152 | 
+153 |   bool boostActive = isBoostActiveAndConsume(now);
+154 | 
+155 |   if (now - lastRead >= 2000UL) {
+156 |     lastRead = now;
+157 | 
+158 |     float t = readTempAndHandleFaults();
+159 |     float h = readHumPct();
+160 | 
+161 |     if (h < -100.0) {
+162 |       h = lastGoodH;
+163 |     } else {
+164 |       lastGoodH = h;
+165 |     }
+166 | 
+167 |     unsigned long mins = now / 60000UL;
+168 |     unsigned long dayMin = mins % 1440UL;
+169 |     bool lightOn = (dayMin >= 480UL && dayMin < 1200UL);
+170 |     setLight(lightOn);
+171 | 
+172 |     // керування нагрівом з гістерезисом 1.0 градус
+173 |     if (errCount < 3) {
+174 |       if (t < targetTemp - 0.5) {
+175 |         setHeat(true);
+176 |       } else if (t > targetTemp + 0.5) {
+177 |         setHeat(false);
+178 |       }
+179 |     }
+180 | 
+181 |     // зволоження. ручний буст або сухе повітря + пауза між циклами 30 сек
+182 |     if (boostActive) {
+183 |       setMist(true);
+184 |     } else if (errCount < 3 && h < targetHum - 4.0 && (now - lastMist >= 30000UL || lastMist == 0)) {
+185 |       setMist(true);
+186 |       lastMist = now;
+187 |     } else if (h >= targetHum + 2.0 || (now - lastMist >= 5000UL && lastMist > 0)) {
+188 |       setMist(false);
+189 |     }
+190 | 
+191 |     // вивід статусу
+192 |     Serial.print("T=");
+193 |     Serial.print(t, 1);
+194 |     Serial.print("C (target ");
+195 |     Serial.print(targetTemp, 1);
+196 |     Serial.print(") | H=");
+197 |     Serial.print(h, 1);
+198 |     Serial.print("% | Light=");
+199 |     Serial.print(lightOn ? "ON" : "OFF");
+200 |     Serial.print(" | Err=");
+201 |     Serial.println(errCount);
+202 |   }
+203 | 
+204 |   // пауза для розвантаження циклу
+205 |   delay(10);
+206 | }
+
+
+В.2 Код після рефакторингу
+GitHub репозиторій: https://github.com/NureTopchiiViola/ark-pzpi-24-5-topchii-viola/blob/main/Pract2/terrarium_after.ino
+
+
+  1 | #include <Arduino.h>
+  2 | 
+  3 | constexpr int PIN_TEMP_SENSOR = A0;
+  4 | constexpr int PIN_HUM_SENSOR = A1;
+  5 | constexpr int PIN_HEAT_RELAY = 3;
+  6 | constexpr int PIN_MIST_RELAY = 4;
+  7 | constexpr int PIN_LIGHT_RELAY = 5;
+  8 | constexpr int PIN_BOOST_BUTTON = 2;
+  9 | 
+ 10 | constexpr unsigned long SERIAL_BAUD_RATE = 9600UL;
+ 11 | constexpr int SERIAL_DECIMAL_PLACES = 1;
+ 12 | constexpr int ADC_FAULT_LOW_THRESHOLD = 5;
+ 13 | constexpr int ADC_FAULT_HIGH_THRESHOLD = 1018;
+ 14 | constexpr float ADC_MAX_VALUE = 1023.0f;
+ 15 | constexpr float ADC_REF_VOLTAGE = 5.0f;
+ 16 | 
+ 17 | constexpr float SENSOR_ERROR_CODE = -999.0f;
+ 18 | constexpr float SENSOR_ERROR_THRESHOLD = -100.0f;
+ 19 | constexpr float TEMP_ZERO_OFFSET_V = 0.5f;
+ 20 | constexpr float TEMP_VOLT_TO_CELSIUS = 100.0f;
+ 21 | constexpr float TEMP_CALIBRATION_OFFSET_C = 0.4f;
+ 22 | constexpr float HUM_SCALE_PERCENT = 100.0f;
+ 23 | constexpr float HUM_CALIBRATION_OFFSET_PCT = 2.5f;
+ 24 | constexpr float HUM_MIN_PCT = 0.0f;
+ 25 | constexpr float HUM_MAX_PCT = 100.0f;
+ 26 | 
+ 27 | constexpr float DEFAULT_TARGET_TEMP_C = 28.5f;
+ 28 | constexpr float DEFAULT_TARGET_HUM_PCT = 65.0f;
+ 29 | constexpr float INITIAL_GOOD_TEMP_C = 25.0f;
+ 30 | constexpr float INITIAL_GOOD_HUM_PCT = 50.0f;
+ 31 | constexpr float TEMP_HYSTERESIS_HALF_C = 0.5f;
+ 32 | constexpr float HUM_MIST_ON_DELTA_PCT = 4.0f;
+ 33 | constexpr float HUM_MIST_OFF_DELTA_PCT = 2.0f;
+ 34 | 
+ 35 | constexpr int MAX_SENSOR_ERRORS = 3;
+ 36 | constexpr unsigned long BUTTON_DEBOUNCE_MS = 40UL;
+ 37 | constexpr unsigned long MANUAL_BOOST_DURATION_MS = 15000UL;
+ 38 | constexpr unsigned long SENSOR_READ_INTERVAL_MS = 2000UL;
+ 39 | constexpr unsigned long MIST_COOLDOWN_MS = 30000UL;
+ 40 | constexpr unsigned long MIST_MAX_PULSE_MS = 5000UL;
+ 41 | constexpr unsigned long LOOP_IDLE_DELAY_MS = 10UL;
+ 42 | 
+ 43 | constexpr unsigned long MS_PER_MINUTE = 60000UL;
+ 44 | constexpr unsigned long MINUTES_PER_DAY = 1440UL;
+ 45 | constexpr unsigned long LIGHT_ON_MINUTE = 480UL;   // 08:00
+ 46 | constexpr unsigned long LIGHT_OFF_MINUTE = 1200UL; // 20:00
+ 47 | 
+ 48 | float targetTemp = DEFAULT_TARGET_TEMP_C;
+ 49 | float targetHum = DEFAULT_TARGET_HUM_PCT;
+ 50 | unsigned long lastRead = 0;
+ 51 | unsigned long lastMist = 0;
+ 52 | bool manualBoost = false;
+ 53 | unsigned long boostUntil = 0;
+ 54 | int errCount = 0;
+ 55 | float lastGoodT = INITIAL_GOOD_TEMP_C;
+ 56 | float lastGoodH = INITIAL_GOOD_HUM_PCT;
+ 57 | 
+ 58 | class ActiveLowPinBackend {
+ 59 | public:
+ 60 |   explicit ActiveLowPinBackend(int pin) : pin_(pin) {}
+ 61 | 
+ 62 |   void begin() {
+ 63 |     pinMode(pin_, OUTPUT);
+ 64 |     digitalWrite(pin_, HIGH);
+ 65 |   }
+ 66 | 
+ 67 |   void writeLevel(bool active) {
+ 68 |     digitalWrite(pin_, active ? LOW : HIGH);
+ 69 |   }
+ 70 | 
+ 71 | private:
+ 72 |   int pin_;
+ 73 | };
+ 74 | 
+ 75 | class RelayDriver : public ActiveLowPinBackend {
+ 76 | public:
+ 77 |   explicit RelayDriver(int pin) : ActiveLowPinBackend(pin) {}
+ 78 | 
+ 79 |   void setState(bool active) {
+ 80 |     writeLevel(active);
+ 81 |   }
+ 82 | };
+ 83 | 
+ 84 | RelayDriver heatDriver(PIN_HEAT_RELAY);
+ 85 | RelayDriver mistDriver(PIN_MIST_RELAY);
+ 86 | RelayDriver lightDriver(PIN_LIGHT_RELAY);
+ 87 | 
+ 88 | float readTempC() {
+ 89 |   int raw = analogRead(PIN_TEMP_SENSOR);
+ 90 |   if (raw <= ADC_FAULT_LOW_THRESHOLD || raw >= ADC_FAULT_HIGH_THRESHOLD) {
+ 91 |     return SENSOR_ERROR_CODE;
+ 92 |   }
+ 93 |   float voltage = raw * (ADC_REF_VOLTAGE / ADC_MAX_VALUE);
+94 |   return (voltage - TEMP_ZERO_OFFSET_V) * TEMP_VOLT_TO_CELSIUS + TEMP_CALIBRATION_OFFSET_C;
+ 95 | }
+ 96 | 
+ 97 | float readHumPct() {
+ 98 |   int raw = analogRead(PIN_HUM_SENSOR);
+99 |   if (raw <= ADC_FAULT_LOW_THRESHOLD || raw >= ADC_FAULT_HIGH_THRESHOLD) {
+100 |     return SENSOR_ERROR_CODE;
+101 |   }
+102 |   float hum = (raw / ADC_MAX_VALUE) * HUM_SCALE_PERCENT - HUM_CALIBRATION_OFFSET_PCT;
+103 |   if (hum < HUM_MIN_PCT) hum = HUM_MIN_PCT;
+104 |   if (hum > HUM_MAX_PCT) hum = HUM_MAX_PCT;
+105 |   return hum;
+106 | }
+107 | 
+108 | void updateManualBoost(unsigned long now) {
+109 |   if (manualBoost && now > boostUntil) {
+110 |     manualBoost = false;
+111 |     Serial.println("Manual mist boost ended");
+112 |   }
+113 | }
+114 | 
+115 | bool isManualBoostActive(unsigned long now) {
+116 |   return manualBoost && now <= boostUntil;
+117 | }
+118 | 
+119 | void updateTempState(float rawTemp) {
+120 |   if (rawTemp < SENSOR_ERROR_THRESHOLD) {
+121 |     errCount++;
+122 |     Serial.print("Sensor read error! Count: ");
+123 |     Serial.println(errCount);
+124 | 
+125 |     if (errCount >= MAX_SENSOR_ERRORS) {
+126 |       heatDriver.setState(false);
+127 |       mistDriver.setState(false);
+128 |       Serial.println("SAFE MODE: heaters & mister disabled");
+129 |     }
+130 |     return;
+131 |   }
+132 | 
+133 |   errCount = 0;
+134 |   lastGoodT = rawTemp;
+135 | }
+136 | 
+137 | float getEffectiveTemp() {
+138 |   return lastGoodT;
+139 | }
+140 | 
+141 | void setHeat(bool on) {
+142 |   heatDriver.setState(on);
+143 | }
+144 | 
+145 | void setMist(bool on) {
+146 |   mistDriver.setState(on);
+147 | }
+148 | 
+149 | void setLight(bool on) {
+150 |   lightDriver.setState(on);
+151 | }
+152 | 
+153 | void setup() {
+154 |   Serial.begin(SERIAL_BAUD_RATE);
+155 |   pinMode(PIN_TEMP_SENSOR, INPUT);
+156 |   pinMode(PIN_HUM_SENSOR, INPUT);
+157 |   pinMode(PIN_BOOST_BUTTON, INPUT_PULLUP);
+158 | 
+159 |   heatDriver.begin();
+160 |   mistDriver.begin();
+161 |   lightDriver.begin();
+162 | 
+163 |   Serial.println("Terrarium controller started");
+164 | }
+165 | 
+166 | void loop() {
+167 |   unsigned long now = millis();
+168 | 
+169 |   if (digitalRead(PIN_BOOST_BUTTON) == LOW) {
+170 |     delay(BUTTON_DEBOUNCE_MS); // простий антидребезг
+171 |     if (digitalRead(PIN_BOOST_BUTTON) == LOW) {
+172 |       manualBoost = true;
+173 |       boostUntil = now + MANUAL_BOOST_DURATION_MS;
+174 |       Serial.println("Manual mist boost activated");
+175 |     }
+176 |   }
+177 | 
+178 |   updateManualBoost(now);
+179 |   bool boostActive = isManualBoostActive(now);
+180 | 
+181 |   if (now - lastRead >= SENSOR_READ_INTERVAL_MS) {
+182 |     lastRead = now;
+183 | 
+184 |     float rawTemp = readTempC();
+185 |     updateTempState(rawTemp);
+186 |     float t = getEffectiveTemp();
+187 | 
+188 |     float h = readHumPct();
+189 |     if (h < SENSOR_ERROR_THRESHOLD) {
+190 |       h = lastGoodH;
+191 |     } else {
+192 |       lastGoodH = h;
+193 |     }
+194 | 
+195 |     unsigned long mins = now / MS_PER_MINUTE;
+196 |     unsigned long dayMin = mins % MINUTES_PER_DAY;
+197 |     bool lightOn = (dayMin >= LIGHT_ON_MINUTE && dayMin < LIGHT_OFF_MINUTE);
+198 |     setLight(lightOn);
+199 | 
+200 |     if (errCount < MAX_SENSOR_ERRORS) {
+201 |       if (t < targetTemp - TEMP_HYSTERESIS_HALF_C) {
+202 |         setHeat(true);
+203 |       } else if (t > targetTemp + TEMP_HYSTERESIS_HALF_C) {
+204 |         setHeat(false);
+205 |       }
+206 |     }
+207 | 
+208 |     if (boostActive) {
+209 |       setMist(true);
+210 |     } else if (errCount < MAX_SENSOR_ERRORS &&
+211 |                h < targetHum - HUM_MIST_ON_DELTA_PCT &&
+212 |                (now - lastMist >= MIST_COOLDOWN_MS || lastMist == 0)) {
+213 |       setMist(true);
+214 |       lastMist = now;
+215 |     } else if (h >= targetHum + HUM_MIST_OFF_DELTA_PCT ||
+216 |                (now - lastMist >= MIST_MAX_PULSE_MS && lastMist > 0)) {
+217 |       setMist(false);
+218 |     }
+219 | 
+220 |     Serial.print("T=");
+221 |     Serial.print(t, SERIAL_DECIMAL_PLACES);
+222 |     Serial.print("C (target ");
+223 |     Serial.print(targetTemp, SERIAL_DECIMAL_PLACES);
+224 |     Serial.print(") | H=");
+225 |     Serial.print(h, SERIAL_DECIMAL_PLACES);
+226 |     Serial.print("% | Light=");
+227 |     Serial.print(lightOn ? "ON" : "OFF");
+228 |     Serial.print(" | Err=");
+229 |     Serial.println(errCount);
+230 |   }
+231 | 
+232 |   delay(LOOP_IDLE_DELAY_MS);
+233 | }
